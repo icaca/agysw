@@ -4,7 +4,7 @@ Antigravity CLI（`agy`）多账号管理工具：登录、切换账号、查看
 
 **纯本地脚本，不联网**：`agysw` 本身不发起任何网络请求，不上传任何凭证或数据；仅操作本地文件并调用本机 `agy` CLI（登录和查询用量时的网络通信完全由 `agy` 自身完成）。
 
-## 安装
+## 安装（macOS / Linux）
 
 依赖：`agy`、`python3`（仅标准库）。
 
@@ -14,7 +14,15 @@ curl -fsSL https://raw.githubusercontent.com/icaca/agysw/main/agysw -o ~/.local/
 chmod +x ~/.local/bin/agysw
 ```
 
-确保 `~/.local/bin` 在 `PATH` 中。
+如提示找不到 `agysw`，将 `~/.local/bin` 加入 `PATH`：
+
+```bash
+# macOS (zsh)
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+
+# Linux (bash)
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+```
 
 ## 用法
 
