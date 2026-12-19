@@ -233,27 +233,30 @@ def seconds_until(ts):
 def bucket_to_json(b):
     if not b:
         return None
-    rt = b.get("reset_time") or None
-    return {
-        "remaining_percent": round(b.get("remaining_fraction", 0) * 100),
-        "reset_in_seconds": seconds_until(rt),
-        "reset_time": rt,
-        "disabled": bool(b.get("disabled")),
-    }
+    if b.get("disabled"):
+        return {"disabled": True}
+    d = {"pct": round(b.get("remaining_fraction", 0) * 100)}
+    rst = seconds_until(b.get("reset_time"))
+    if rst is not None:
+        d["rst_s"] = rst
+    return d
 
 
 def groups_to_json(groups):
-    if not groups:
-        return []
-    out = []
-    for g in groups:
+    out = {}
+    for g in groups or ():
         by_win = {b.get("window"): b for b in g.get("buckets", [])}
-        out.append({
-            "name": short_group(g.get("name", "")),
-            "5h": bucket_to_json(by_win.get("5h")),
-            "weekly": bucket_to_json(by_win.get("weekly")),
-        })
+        gd = {}
+        for k, win in (("5h", "5h"), ("wk", "weekly")):
+            v = bucket_to_json(by_win.get(win))
+            if v is not None:
+                gd[k] = v
+        out[short_group(g.get("name", ""))] = gd
     return out
+
+
+def dump_compact_json(obj):
+    print(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
 
 
 def format_account(alias, email):
@@ -333,8 +336,11 @@ def cmd_ls(args):
         items = []
         for n in names:
             email = read_email(profile_path(n))
-            items.append({"alias": n, "email": email, "current": bool(email and email == cur)})
-        print(json.dumps(items, ensure_ascii=False, indent=2))
+            item = {"alias": n, "email": email}
+            if email and email == cur:
+                item["cur"] = True
+            items.append(item)
+        dump_compact_json(items)
         return
     if not names:
         print("(暂无保存的账号，使用 agysw save 或 agysw login 添加)")
@@ -395,16 +401,21 @@ def cmd_all(args):
     if tty:
         print("\r\x1b[2K", end="", file=sys.stderr, flush=True)
     if as_json:
-        out = [{
-            "alias": e["alias"],
-            "email": e["email"],
-            "current": e["current"],
-            "token_expire_seconds": e["token_expire_seconds"],
-            "last_used_seconds": e["last_used_seconds"],
-            "groups": groups_to_json(e["groups"]),
-            "error": e["err"],
-        } for e in entries]
-        print(json.dumps(out, ensure_ascii=False, indent=2))
+        out = []
+        for e in entries:
+            item = {"alias": e["alias"], "email": e["email"]}
+            if e["current"]:
+                item["cur"] = True
+            if e["token_expire_seconds"] is not None:
+                item["exp_s"] = e["token_expire_seconds"]
+            if e["last_used_seconds"] is not None:
+                item["last_s"] = e["last_used_seconds"]
+            if e["err"]:
+                item["err"] = e["err"]
+            else:
+                item["quota"] = groups_to_json(e["groups"])
+            out.append(item)
+        dump_compact_json(out)
         return
     print_usage_table(entries)
 
