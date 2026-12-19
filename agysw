@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""agysw - Antigravity CLI (agy) 多账号登录 / 切换 / 用量查看工具。"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+AGY_DIR = os.path.expanduser("~/.gemini/antigravity-cli")
+TOKEN = os.path.join(AGY_DIR, "antigravity-oauth-token-unified")
+PROFILES = os.path.expanduser("~/.gemini/agy-profiles")
+
+USAGE_TEXT = """用法: agysw <命令> [参数]
+
+  login [别名] [--no-browser]  登录新账号并保存（别名默认为邮箱）
+  save  [别名]                 保存当前已登录账号（别名默认为邮箱）
+  use   <别名>                 切换到指定账号
+  ls                           列出已保存账号（* 为当前）
+  rm    <别名>                 删除已保存账号
+  usage [别名]                 查看当前（或指定）账号剩余用量
+  all                          查看所有账号剩余用量"""
+
+
+def die(msg, code=1):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def profile_path(name):
+    if not name or "/" in name or name.startswith("."):
+        die(f"非法别名: {name!r}")
+    return os.path.join(PROFILES, name + ".json")
+
+
+def read_token_info(path):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return data.get("id_token_email") or "", (data.get("token") or {}).get("expiry") or ""
+    except (OSError, ValueError, AttributeError):
+        return "", ""
+
+
+def read_email(path):
+    return read_token_info(path)[0]
+
+
+def copy_secure(src, dst):
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + ".tmp"
+    shutil.copyfile(src, tmp)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, dst)
+
+
+def sync_if_changed(src, dst):
+    try:
+        with open(src, "rb") as f1, open(dst, "rb") as f2:
+            if f1.read() == f2.read():
+                return
+    except OSError:
+        pass
+    copy_secure(src, dst)
+
+
+def list_profiles():
+    if not os.path.isdir(PROFILES):
+        return []
+    return sorted(f[:-5] for f in os.listdir(PROFILES) if f.endswith(".json"))
+
+
+def current_email():
+    return read_email(TOKEN) if os.path.isfile(TOKEN) else ""
+
+
+def find_profile_by_email(email):
+    if not email:
+        return None
+    for name in list_profiles():
+        if read_email(profile_path(name)) == email:
+            return name
+    return None
+
+
+def sync_current():
+    """agy 会刷新 token 并写回文件，把最新 token 同步回对应的已保存账号。"""
+    name = find_profile_by_email(current_email())
+    if name:
+        sync_if_changed(TOKEN, profile_path(name))
+    return name
+
+
+def save_current(alias=None):
+    if not os.path.isfile(TOKEN):
+        die(f"未登录，找不到 token 文件: {TOKEN}")
+    email = current_email()
+    alias = alias or email
+    if not alias:
+        die("无法从 token 中识别邮箱，请手动指定别名")
+    old = find_profile_by_email(email)
+    if old and old != alias:
+        os.remove(profile_path(old))
+    copy_secure(TOKEN, profile_path(alias))
+    print(f"已保存: {alias} ({email})")
+
+
+# ---------- 用量 ----------
+
+def fetch_usage(env=None):
+    try:
+        p = subprocess.run(["agy", "usage", "--json"], env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, f"查询失败: {e}"
+    try:
+        groups = json.loads(p.stdout)["command"]["data"]["groups"]
+        return groups, None
+    except (ValueError, KeyError, TypeError):
+        msg = (p.stdout + p.stderr).strip().splitlines()
+        return None, "查询失败: " + (msg[-1] if msg else f"exit {p.returncode}")
+
+
+def fetch_profile_usage(path):
+    """在隔离的临时 HOME 中查询指定存档的用量，不改动当前登录凭证，支持并发。"""
+    with tempfile.TemporaryDirectory(prefix="agysw-") as tmp:
+        d = os.path.join(tmp, ".gemini", "antigravity-cli")
+        os.makedirs(d, mode=0o700)
+        for name in ("installation_id", "settings.json"):
+            s = os.path.join(AGY_DIR, name)
+            if os.path.isfile(s):
+                shutil.copyfile(s, os.path.join(d, name))
+        sess = os.path.join(d, "antigravity-oauth-token-unified-session")
+        open(sess, "w").close()
+        os.chmod(sess, 0o600)
+        tmp_tok = os.path.join(d, "antigravity-oauth-token-unified")
+        copy_secure(path, tmp_tok)
+        env = os.environ.copy()
+        env["HOME"] = tmp
+        groups, err = fetch_usage(env=env)
+        _, expiry = read_token_info(tmp_tok)
+        sync_if_changed(tmp_tok, path)
+        return groups, err, expiry
+
+
+def parse_iso(ts):
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def fmt_duration(secs):
+    mins = int(secs) // 60
+    if mins <= 0:
+        return "0m"
+    d, r = divmod(mins, 1440)
+    h, m = divmod(r, 60)
+    parts = []
+    if d:
+        parts.append(f"{d}d")
+    if h:
+        parts.append(f"{h}h")
+    if m or not parts:
+        parts.append(f"{m}m")
+    return " ".join(parts)
+
+
+def fmt_until(ts):
+    t = parse_iso(ts)
+    if not t:
+        return ""
+    secs = (t - datetime.now(timezone.utc)).total_seconds()
+    return "now" if secs <= 0 else fmt_duration(secs)
+
+
+def fmt_token_expire(ts):
+    t = parse_iso(ts)
+    if not t:
+        return "-"
+    secs = (t - datetime.now(timezone.utc)).total_seconds()
+    return "expired" if secs <= 0 else fmt_duration(secs)
+
+
+def fmt_last(path, is_current):
+    if is_current:
+        return "Now"
+    try:
+        secs = time.time() - os.path.getmtime(path)
+    except OSError:
+        return "-"
+    return "<1m ago" if secs < 60 else f"{fmt_duration(secs)} ago"
+
+
+def short_group(name):
+    return "Gemini" if "gemini" in name.lower() else "Claude/GPT" if "claude" in name.lower() else name
+
+
+def fmt_bucket(b):
+    if not b:
+        return "-"
+    if b.get("disabled"):
+        return "disabled"
+    pct = f"{b.get('remaining_fraction', 0) * 100:.0f}%"
+    rst = fmt_until(b.get("reset_time"))
+    return f"{pct} ({rst})" if rst else pct
+
+
+def group_rows(groups):
+    rows = []
+    for g in groups:
+        by_win = {b.get("window"): b for b in g.get("buckets", [])}
+        rows.append((
+            short_group(g.get("name", "")),
+            fmt_bucket(by_win.get("5h")),
+            fmt_bucket(by_win.get("weekly")),
+        ))
+    return rows
+
+
+def format_account(alias, email):
+    if email and email != alias:
+        return f"{alias} {email}"
+    return alias or email or "-"
+
+
+def print_usage_table(entries):
+    headers = ("", "ACCOUNT", "GROUP", "5H", "WEEKLY", "TOKEN EXPIRE", "LAST")
+    rows = [headers]
+    for e in entries:
+        mark = "*" if e["current"] else " "
+        acct = e["account"]
+        exp = e["token_expire"]
+        last = e["last"]
+        if e["err"]:
+            rows.append((mark, acct, "-", e["err"], "-", exp, last))
+            continue
+        grows = group_rows(e["groups"])
+        if not grows:
+            rows.append((mark, acct, "-", "-", "-", exp, last))
+            continue
+        for i, (grp, w5h, wk) in enumerate(grows):
+            if i == 0:
+                rows.append((mark, acct, grp, w5h, wk, exp, last))
+            else:
+                rows.append(("", "", grp, w5h, wk, "", ""))
+    widths = [max(len(r[c]) for r in rows) for c in range(len(headers))]
+    widths[0] = 1
+    for r in rows:
+        line = "  ".join(val.ljust(widths[i]) for i, val in enumerate(r)).rstrip()
+        print(line)
+
+
+# ---------- 命令 ----------
+
+def cmd_login(args):
+    no_browser = "--no-browser" in args
+    args = [a for a in args if a != "--no-browser"]
+    alias = args[0] if args else None
+    backup = None
+    if os.path.isfile(TOKEN):
+        if not sync_current():
+            save_current()  # 先备份当前账号，避免丢失
+        backup = TOKEN + ".agysw-bak"
+        os.replace(TOKEN, backup)
+    cmd = ["agy", "login"] + (["--no-browser"] if no_browser else [])
+    rc = subprocess.call(cmd)
+    if rc != 0 or not os.path.isfile(TOKEN):
+        if backup:
+            os.replace(backup, TOKEN)
+        die("登录失败，已恢复原账号")
+    if backup:
+        os.remove(backup)
+    save_current(alias)
+
+
+def cmd_use(args):
+    if not args:
+        die("用法: agysw use <别名>")
+    src = profile_path(args[0])
+    if not os.path.isfile(src):
+        die(f"账号不存在: {args[0]}")
+    if os.path.isfile(TOKEN):
+        sync_current()
+    copy_secure(src, TOKEN)
+    print(f"已切换到: {args[0]} ({read_email(src)})")
+    print("提示: 已运行的 agy 会话需重启后生效")
+
+
+def cmd_ls(_):
+    names = list_profiles()
+    if not names:
+        print("(暂无保存的账号，使用 agysw save 或 agysw login 添加)")
+        return
+    cur = current_email()
+    for n in names:
+        email = read_email(profile_path(n))
+        mark = "*" if email and email == cur else " "
+        print(f"{mark} {n:<24} {email if email != n else ''}")
+
+
+def cmd_rm(args):
+    if not args:
+        die("用法: agysw rm <别名>")
+    p = profile_path(args[0])
+    if not os.path.isfile(p):
+        die(f"账号不存在: {args[0]}")
+    os.remove(p)
+    print(f"已删除: {args[0]}（未登出，token 仍有效）")
+
+
+def cmd_usage(args):
+    cur = current_email()
+    if args:
+        p = profile_path(args[0])
+        if not os.path.isfile(p):
+            die(f"账号不存在: {args[0]}")
+        sync_current()
+        email, _ = read_token_info(p)
+        is_cur = bool(email and email == cur)
+        last = fmt_last(p, is_cur)
+        groups, err, expiry = fetch_profile_usage(p)
+        if is_cur:
+            sync_if_changed(p, TOKEN)
+        entry = {
+            "current": is_cur, "account": format_account(args[0], email),
+            "groups": groups, "err": err,
+            "token_expire": fmt_token_expire(expiry), "last": last,
+        }
+    else:
+        groups, err = fetch_usage()
+        email, expiry = read_token_info(TOKEN)
+        alias = sync_current()
+        entry = {
+            "current": True, "account": format_account(alias or email, email),
+            "groups": groups, "err": err,
+            "token_expire": fmt_token_expire(expiry), "last": "Now",
+        }
+    print_usage_table([entry])
+    if err:
+        sys.exit(1)
+
+
+def cmd_all(_):
+    names = list_profiles()
+    if not names:
+        die("(暂无保存的账号)")
+    sync_current()
+    cur = current_email()
+    tty = sys.stderr.isatty()
+    if tty:
+        print(f"\r\x1b[2K并发查询 {len(names)} 个账号...", end="", file=sys.stderr, flush=True)
+
+    def query_one(n):
+        p = profile_path(n)
+        email, _ = read_token_info(p)
+        is_cur = bool(email and email == cur)
+        last = fmt_last(p, is_cur)
+        groups, err, expiry = fetch_profile_usage(p)
+        if is_cur:
+            sync_if_changed(p, TOKEN)
+        return {
+            "current": is_cur, "account": format_account(n, email),
+            "groups": groups, "err": err,
+            "token_expire": fmt_token_expire(expiry), "last": last,
+        }
+
+    with ThreadPoolExecutor(max_workers=min(len(names), 8)) as pool:
+        entries = list(pool.map(query_one, names))
+    if tty:
+        print("\r\x1b[2K", end="", file=sys.stderr, flush=True)
+    print_usage_table(entries)
+
+
+COMMANDS = {
+    "login": cmd_login, "save": lambda a: save_current(a[0] if a else None),
+    "use": cmd_use, "ls": cmd_ls, "rm": cmd_rm, "usage": cmd_usage,
+    "all": cmd_all,
+}
+
+
+def main():
+    os.makedirs(PROFILES, mode=0o700, exist_ok=True)
+    argv = sys.argv[1:] or ["ls"]
+    fn = COMMANDS.get(argv[0])
+    if not fn:
+        die(USAGE_TEXT, 0 if argv[0] in ("-h", "--help", "help") else 1)
+    fn(argv[1:])
+
+
+if __name__ == "__main__":
+    main()

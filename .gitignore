@@ -1,0 +1,4 @@
+# 账号凭证，切勿提交
+*.json
+antigravity-oauth-token*
+agy-profiles/
