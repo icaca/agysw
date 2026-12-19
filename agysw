@@ -2,6 +2,7 @@
 """agysw - Antigravity CLI (agy) 多账号登录 / 切换 / 用量查看工具。"""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -201,24 +202,43 @@ def short_group(name):
     return "Gemini" if "gemini" in name.lower() else "Claude/GPT" if "claude" in name.lower() else name
 
 
-def fmt_bucket(b):
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def use_color():
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+
+def vis_len(s):
+    return len(ANSI_RE.sub("", s))
+
+
+def pad(s, width):
+    return s + " " * max(0, width - vis_len(s))
+
+
+def fmt_bucket(b, color=False):
     if not b:
         return "-"
     if b.get("disabled"):
         return "disabled"
-    pct = f"{b.get('remaining_fraction', 0) * 100:.0f}%"
+    pct_val = round(b.get("remaining_fraction", 0) * 100)
+    pct = f"{pct_val}%"
+    if color:
+        code = "32" if pct_val >= 60 else "33" if pct_val >= 20 else "31"
+        pct = f"\x1b[{code}m{pct}\x1b[0m"
     rst = fmt_until(b.get("reset_time"))
     return f"{pct} ({rst})" if rst else pct
 
 
-def group_rows(groups):
+def group_rows(groups, color=False):
     rows = []
     for g in groups:
         by_win = {b.get("window"): b for b in g.get("buckets", [])}
         rows.append((
             short_group(g.get("name", "")),
-            fmt_bucket(by_win.get("5h")),
-            fmt_bucket(by_win.get("weekly")),
+            fmt_bucket(by_win.get("5h"), color=color),
+            fmt_bucket(by_win.get("weekly"), color=color),
         ))
     return rows
 
@@ -266,6 +286,7 @@ def format_account(alias, email):
 
 
 def print_usage_table(entries):
+    color = use_color()
     headers = ("", "ACCOUNT", "GROUP", "5H", "WEEKLY", "TOKEN EXPIRE", "LAST")
     rows = [headers]
     for e in entries:
@@ -276,7 +297,7 @@ def print_usage_table(entries):
         if e["err"]:
             rows.append((mark, acct, "-", e["err"], "-", exp, last))
             continue
-        grows = group_rows(e["groups"])
+        grows = group_rows(e["groups"], color=color)
         if not grows:
             rows.append((mark, acct, "-", "-", "-", exp, last))
             continue
@@ -285,10 +306,10 @@ def print_usage_table(entries):
                 rows.append((mark, acct, grp, w5h, wk, exp, last))
             else:
                 rows.append(("", "", grp, w5h, wk, "", ""))
-    widths = [max(len(r[c]) for r in rows) for c in range(len(headers))]
+    widths = [max(vis_len(r[c]) for r in rows) for c in range(len(headers))]
     widths[0] = 1
     for r in rows:
-        line = "  ".join(val.ljust(widths[i]) for i, val in enumerate(r)).rstrip()
+        line = "  ".join(pad(val, widths[i]) for i, val in enumerate(r)).rstrip()
         print(line)
 
 
