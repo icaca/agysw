@@ -19,10 +19,10 @@ USAGE_TEXT = """用法: agysw <命令> [参数]
   login [别名] [--no-browser]  登录新账号并保存（别名默认为邮箱）
   save  [别名]                 保存当前已登录账号（别名默认为邮箱）
   use   <别名>                 切换到指定账号
-  ls                           列出已保存账号（* 为当前）
+  ls    [--json]               列出已保存账号（* 为当前）
   rm    <别名>                 删除已保存账号
-  usage [别名]                 查看当前（或指定）账号剩余用量
-  all                          查看所有账号剩余用量"""
+  usage [--json]               并发查看所有账号剩余用量（同 all）
+  all   [--json]               并发查看所有账号剩余用量"""
 
 
 def die(msg, code=1):
@@ -223,6 +223,39 @@ def group_rows(groups):
     return rows
 
 
+def seconds_until(ts):
+    t = parse_iso(ts)
+    if not t:
+        return None
+    return max(0, int((t - datetime.now(timezone.utc)).total_seconds()))
+
+
+def bucket_to_json(b):
+    if not b:
+        return None
+    rt = b.get("reset_time") or None
+    return {
+        "remaining_percent": round(b.get("remaining_fraction", 0) * 100),
+        "reset_in_seconds": seconds_until(rt),
+        "reset_time": rt,
+        "disabled": bool(b.get("disabled")),
+    }
+
+
+def groups_to_json(groups):
+    if not groups:
+        return []
+    out = []
+    for g in groups:
+        by_win = {b.get("window"): b for b in g.get("buckets", [])}
+        out.append({
+            "name": short_group(g.get("name", "")),
+            "5h": bucket_to_json(by_win.get("5h")),
+            "weekly": bucket_to_json(by_win.get("weekly")),
+        })
+    return out
+
+
 def format_account(alias, email):
     if email and email != alias:
         return f"{alias} {email}"
@@ -292,12 +325,20 @@ def cmd_use(args):
     print("提示: 已运行的 agy 会话需重启后生效")
 
 
-def cmd_ls(_):
+def cmd_ls(args):
+    as_json = "--json" in args
     names = list_profiles()
+    cur = current_email()
+    if as_json:
+        items = []
+        for n in names:
+            email = read_email(profile_path(n))
+            items.append({"alias": n, "email": email, "current": bool(email and email == cur)})
+        print(json.dumps(items, ensure_ascii=False, indent=2))
+        return
     if not names:
         print("(暂无保存的账号，使用 agysw save 或 agysw login 添加)")
         return
-    cur = current_email()
     for n in names:
         email = read_email(profile_path(n))
         mark = "*" if email and email == cur else " "
@@ -314,45 +355,17 @@ def cmd_rm(args):
     print(f"已删除: {args[0]}（未登出，token 仍有效）")
 
 
-def cmd_usage(args):
-    cur = current_email()
-    if args:
-        p = profile_path(args[0])
-        if not os.path.isfile(p):
-            die(f"账号不存在: {args[0]}")
-        sync_current()
-        email, _ = read_token_info(p)
-        is_cur = bool(email and email == cur)
-        last = fmt_last(p, is_cur)
-        groups, err, expiry = fetch_profile_usage(p)
-        if is_cur:
-            sync_if_changed(p, TOKEN)
-        entry = {
-            "current": is_cur, "account": format_account(args[0], email),
-            "groups": groups, "err": err,
-            "token_expire": fmt_token_expire(expiry), "last": last,
-        }
-    else:
-        groups, err = fetch_usage()
-        email, expiry = read_token_info(TOKEN)
-        alias = sync_current()
-        entry = {
-            "current": True, "account": format_account(alias or email, email),
-            "groups": groups, "err": err,
-            "token_expire": fmt_token_expire(expiry), "last": "Now",
-        }
-    print_usage_table([entry])
-    if err:
-        sys.exit(1)
-
-
-def cmd_all(_):
+def cmd_all(args):
+    as_json = "--json" in args
     names = list_profiles()
     if not names:
+        if as_json:
+            print("[]")
+            return
         die("(暂无保存的账号)")
     sync_current()
     cur = current_email()
-    tty = sys.stderr.isatty()
+    tty = sys.stderr.isatty() and not as_json
     if tty:
         print(f"\r\x1b[2K并发查询 {len(names)} 个账号...", end="", file=sys.stderr, flush=True)
 
@@ -360,27 +373,45 @@ def cmd_all(_):
         p = profile_path(n)
         email, _ = read_token_info(p)
         is_cur = bool(email and email == cur)
+        try:
+            last_secs = 0 if is_cur else max(0, int(time.time() - os.path.getmtime(p)))
+        except OSError:
+            last_secs = None
         last = fmt_last(p, is_cur)
         groups, err, expiry = fetch_profile_usage(p)
         if is_cur:
             sync_if_changed(p, TOKEN)
         return {
+            "alias": n, "email": email,
             "current": is_cur, "account": format_account(n, email),
             "groups": groups, "err": err,
-            "token_expire": fmt_token_expire(expiry), "last": last,
+            "token_expire": fmt_token_expire(expiry),
+            "token_expire_seconds": seconds_until(expiry),
+            "last": last, "last_used_seconds": last_secs,
         }
 
     with ThreadPoolExecutor(max_workers=min(len(names), 8)) as pool:
         entries = list(pool.map(query_one, names))
     if tty:
         print("\r\x1b[2K", end="", file=sys.stderr, flush=True)
+    if as_json:
+        out = [{
+            "alias": e["alias"],
+            "email": e["email"],
+            "current": e["current"],
+            "token_expire_seconds": e["token_expire_seconds"],
+            "last_used_seconds": e["last_used_seconds"],
+            "groups": groups_to_json(e["groups"]),
+            "error": e["err"],
+        } for e in entries]
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return
     print_usage_table(entries)
 
 
 COMMANDS = {
     "login": cmd_login, "save": lambda a: save_current(a[0] if a else None),
-    "use": cmd_use, "ls": cmd_ls, "rm": cmd_rm, "usage": cmd_usage,
-    "all": cmd_all,
+    "use": cmd_use, "ls": cmd_ls, "rm": cmd_rm, "usage": cmd_all, "all": cmd_all,
 }
 
 

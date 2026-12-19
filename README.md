@@ -20,10 +20,10 @@ chmod +x ~/.local/bin/agysw
 agysw login [别名] [--no-browser]  登录新账号并保存（别名默认为邮箱）
 agysw save  [别名]                 保存（导入）当前已登录账号，也可用于改名
 agysw use   <别名>                 切换到指定账号
-agysw ls                           列出已保存账号（* 为当前）
+agysw ls    [--json]               列出已保存账号（* 为当前）
 agysw rm    <别名>                 删除已保存账号（不登出）
-agysw usage [别名]                 查看当前（或指定）账号剩余用量
-agysw all                          并发查看所有账号剩余用量
+agysw usage [--json]               并发查看所有账号剩余用量（同 all）
+agysw all   [--json]               并发查看所有账号剩余用量
 ```
 
 示例输出：
