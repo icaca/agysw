@@ -231,16 +231,15 @@ def fmt_bucket(b, color=False):
     return f"{pct} ({rst})" if rst else pct
 
 
-def group_rows(groups, color=False):
-    rows = []
+def group_map(groups, color=False):
+    out = {}
     for g in groups:
         by_win = {b.get("window"): b for b in g.get("buckets", [])}
-        rows.append((
-            short_group(g.get("name", "")),
+        out[short_group(g.get("name", ""))] = (
             fmt_bucket(by_win.get("5h"), color=color),
             fmt_bucket(by_win.get("weekly"), color=color),
-        ))
-    return rows
+        )
+    return out
 
 
 def seconds_until(ts):
@@ -287,25 +286,32 @@ def format_account(alias, email):
 
 def print_usage_table(entries):
     color = use_color()
-    headers = ("", "ACCOUNT", "GROUP", "5H", "WEEKLY", "TOKEN EXPIRE", "LAST")
-    rows = [headers]
+    group_names = ["Gemini", "Claude/GPT"]
     for e in entries:
+        for g in e["groups"] or ():
+            name = short_group(g.get("name", ""))
+            if name and name not in group_names:
+                group_names.append(name)
+    parsed = [(e, None if e["err"] else group_map(e["groups"] or (), color=color)) for e in entries]
+    sub_5h_w = {
+        name: max((vis_len(gmap.get(name, ("-", "-"))[0]) for _, gmap in parsed if gmap is not None), default=1)
+        for name in group_names
+    }
+    headers = ["", "ACCOUNT", *(f"{name} 5H / WEEKLY" for name in group_names), "TOKEN EXPIRE", "LAST"]
+    rows = [headers]
+    for e, gmap in parsed:
         mark = "*" if e["current"] else " "
         acct = e["account"]
         exp = e["token_expire"]
         last = e["last"]
-        if e["err"]:
-            rows.append((mark, acct, "-", e["err"], "-", exp, last))
-            continue
-        grows = group_rows(e["groups"], color=color)
-        if not grows:
-            rows.append((mark, acct, "-", "-", "-", exp, last))
-            continue
-        for i, (grp, w5h, wk) in enumerate(grows):
-            if i == 0:
-                rows.append((mark, acct, grp, w5h, wk, exp, last))
-            else:
-                rows.append(("", "", grp, w5h, wk, "", ""))
+        if gmap is None:
+            quota_cols = [e["err"]] + ["-"] * (len(group_names) - 1)
+        else:
+            quota_cols = []
+            for name in group_names:
+                w5h, wk = gmap.get(name, ("-", "-"))
+                quota_cols.append(f"{pad(w5h, sub_5h_w[name])}  {wk}")
+        rows.append([mark, acct, *quota_cols, exp, last])
     widths = [max(vis_len(r[c]) for r in rows) for c in range(len(headers))]
     widths[0] = 1
     for r in rows:

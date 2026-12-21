@@ -40,9 +40,8 @@ agysw all   [--json]               并发查看所有账号剩余用量
 
 ```
 $ agysw all
-   ACCOUNT              GROUP       5H            WEEKLY            TOKEN EXPIRE  LAST
-*  1 alice@example.com  Gemini      100% (3h 1m)  1% (7h 40m)       59m           Now
-                        Claude/GPT  68% (3h 52m)  84% (6d 22h 52m)
+   ACCOUNT              Gemini 5H / WEEKLY         Claude/GPT 5H / WEEKLY          TOKEN EXPIRE  LAST
+*  1 alice@example.com  100% (3h 1m)  1% (7h 40m)  68% (3h 52m)  84% (6d 22h 52m)  59m           Now
 ```
 
 ## 原理
