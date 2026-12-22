@@ -1,12 +1,14 @@
 # agysw
 
-Antigravity CLI（`agy`）多账号管理工具：登录、切换账号、查看剩余用量。
+**English** | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
-**纯本地脚本，不联网**：`agysw` 本身不发起任何网络请求，不上传任何凭证或数据；仅操作本地文件并调用本机 `agy` CLI（登录和查询用量时的网络通信完全由 `agy` 自身完成）。
+Multi-account manager for Antigravity CLI (`agy`): log in, switch accounts, and check remaining usage.
 
-## 安装（macOS / Linux）
+**Purely local script, no networking**: `agysw` itself makes no network requests and never uploads any credentials or data. It only operates on local files and invokes the local `agy` CLI (all network traffic during login and usage queries is performed by `agy` itself).
 
-依赖：`agy`、`python3`（仅标准库）。
+## Installation (macOS / Linux)
+
+Requirements: `agy`, `python3` (standard library only).
 
 ```bash
 mkdir -p ~/.local/bin
@@ -14,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/icaca/agysw/main/agysw -o ~/.local/
 chmod +x ~/.local/bin/agysw
 ```
 
-如提示找不到 `agysw`，将 `~/.local/bin` 加入 `PATH`：
+If `agysw` is not found, add `~/.local/bin` to your `PATH`:
 
 ```bash
 # macOS (zsh)
@@ -24,19 +26,19 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
 
-## 用法
+## Usage
 
 ```
-agysw login [别名] [--no-browser]  登录新账号并保存（别名默认为邮箱）
-agysw save  [别名]                 保存（导入）当前已登录账号，也可用于改名
-agysw use   <别名>                 切换到指定账号
-agysw ls    [--json]               列出已保存账号（* 为当前）
-agysw rm    <别名>                 删除已保存账号（不登出）
-agysw usage [--json]               并发查看所有账号剩余用量（同 all）
-agysw all   [--json]               并发查看所有账号剩余用量
+agysw login [alias] [--no-browser]  Log in to a new account and save it (alias defaults to email)
+agysw save  [alias]                 Save (import) the currently logged-in account; also used to rename
+agysw use   <alias>                 Switch to the specified account
+agysw ls    [--json]                List saved accounts (* marks the current one)
+agysw rm    <alias>                 Remove a saved account (does not log out)
+agysw usage [--json]                Check remaining usage of all accounts concurrently (same as all)
+agysw all   [--json]                Check remaining usage of all accounts concurrently
 ```
 
-示例输出：
+Example output:
 
 ```
 $ agysw all
@@ -44,16 +46,16 @@ $ agysw all
 *  1 alice@example.com  100% (3h 1m)  1% (7h 40m)  68% (3h 52m)  84% (6d 22h 52m)  59m           Now
 ```
 
-## 原理
+## How it works
 
-- 当前凭证：`~/.gemini/antigravity-cli/antigravity-oauth-token-unified`
-- 账号存档：`~/.gemini/agy-profiles/<别名>.json`（权限 600）
-- 通过 token 中的邮箱识别账号；agy 刷新 token 后会自动同步回对应存档。
-- 用量来自 `agy usage --json`。
-- `login` 不会执行 `agy logout`（避免旧 token 被吊销），而是先备份当前凭证再登录，失败自动恢复。
+- Current credential: `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`
+- Account profiles: `~/.gemini/agy-profiles/<alias>.json` (permission 600)
+- Accounts are identified by the email in the token; when agy refreshes a token, it is automatically synced back to the corresponding profile.
+- Usage data comes from `agy usage --json`.
+- `login` does not run `agy logout` (to avoid revoking the old token). Instead, it backs up the current credential before logging in and restores it automatically on failure.
 
-## 注意
+## Notes
 
-- 已运行的 agy 会话在内存中持有 token，切换后需**退出并重启** agy 才生效（可用 `agy -c` 继续上次对话）。建议先退出 agy 再执行 `agysw use`。
-- `all` / `usage` 在隔离的临时 `HOME` 中并发查询，不会改动当前登录凭证。
-- 账号存档即登录凭证，请勿提交或分享。
+- A running agy session holds the token in memory. After switching, you must **quit and restart** agy for the change to take effect (use `agy -c` to continue the previous conversation). It is recommended to quit agy before running `agysw use`.
+- `all` / `usage` query concurrently in an isolated temporary `HOME` and do not modify the current login credential.
+- Account profiles are login credentials — never commit or share them.
