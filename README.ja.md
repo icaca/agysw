@@ -38,6 +38,8 @@ agysw usage [--json]                     全アカウントの残り使用量を
 agysw all   [--json]                     全アカウントの残り使用量を並行して確認
 ```
 
+メッセージの言語はシステムのロケール（`LC_ALL` / `LC_MESSAGES` / `LANG`、既定は英語）に従います。`AGYSW_LANG=en|zh-CN|zh-TW|ja|ko` で指定することもできます。
+
 出力例：
 
 ```

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""agysw - Antigravity CLI (agy) 多账号登录 / 切换 / 用量查看工具。"""
+"""agysw - Multi-account login / switch / usage tool for Antigravity CLI (agy)."""
 import json
 import os
 import re
@@ -15,7 +15,37 @@ AGY_DIR = os.path.expanduser("~/.gemini/antigravity-cli")
 TOKEN = os.path.join(AGY_DIR, "antigravity-oauth-token-unified")
 PROFILES = os.path.expanduser("~/.gemini/agy-profiles")
 
-USAGE_TEXT = """用法: agysw <命令> [参数]
+MESSAGES = {
+    "en": {
+        "usage": """Usage: agysw <command> [args]
+
+  login [alias] [--no-browser]  Log in to a new account and save it (alias defaults to email)
+  save  [alias]                 Save the currently logged-in account (alias defaults to email)
+  use   <alias>                 Switch to the specified account
+  ls    [--json]                List saved accounts (* marks the current one)
+  rm    <alias>                 Remove a saved account
+  usage [--json]                Check remaining usage of all accounts concurrently (same as all)
+  all   [--json]                Check remaining usage of all accounts concurrently
+
+Language: set AGYSW_LANG=en|zh-CN|zh-TW|ja|ko (defaults to system locale)""",
+        "bad_alias": "Invalid alias: {name!r}",
+        "not_logged_in": "Not logged in, token file not found: {path}",
+        "no_email": "Cannot detect email from token, please specify an alias",
+        "saved": "Saved: {alias} ({email})",
+        "query_failed": "Query failed: {err}",
+        "login_failed": "Login failed, previous account restored",
+        "use_usage": "Usage: agysw use <alias>",
+        "rm_usage": "Usage: agysw rm <alias>",
+        "not_found": "Account not found: {name}",
+        "switched": "Switched to: {name} ({email})",
+        "restart_hint": "Note: restart running agy sessions for the change to take effect",
+        "empty_hint": "(No saved accounts; add one with agysw save or agysw login)",
+        "removed": "Removed: {name} (not logged out, token is still valid)",
+        "empty": "(No saved accounts)",
+        "querying": "Querying {n} accounts concurrently...",
+    },
+    "zh-CN": {
+        "usage": """用法: agysw <命令> [参数]
 
   login [别名] [--no-browser]  登录新账号并保存（别名默认为邮箱）
   save  [别名]                 保存当前已登录账号（别名默认为邮箱）
@@ -23,7 +53,133 @@ USAGE_TEXT = """用法: agysw <命令> [参数]
   ls    [--json]               列出已保存账号（* 为当前）
   rm    <别名>                 删除已保存账号
   usage [--json]               并发查看所有账号剩余用量（同 all）
-  all   [--json]               并发查看所有账号剩余用量"""
+  all   [--json]               并发查看所有账号剩余用量
+
+语言: 设置 AGYSW_LANG=en|zh-CN|zh-TW|ja|ko（默认跟随系统 locale）""",
+        "bad_alias": "非法别名: {name!r}",
+        "not_logged_in": "未登录，找不到 token 文件: {path}",
+        "no_email": "无法从 token 中识别邮箱，请手动指定别名",
+        "saved": "已保存: {alias} ({email})",
+        "query_failed": "查询失败: {err}",
+        "login_failed": "登录失败，已恢复原账号",
+        "use_usage": "用法: agysw use <别名>",
+        "rm_usage": "用法: agysw rm <别名>",
+        "not_found": "账号不存在: {name}",
+        "switched": "已切换到: {name} ({email})",
+        "restart_hint": "提示: 已运行的 agy 会话需重启后生效",
+        "empty_hint": "(暂无保存的账号，使用 agysw save 或 agysw login 添加)",
+        "removed": "已删除: {name}（未登出，token 仍有效）",
+        "empty": "(暂无保存的账号)",
+        "querying": "并发查询 {n} 个账号...",
+    },
+    "zh-TW": {
+        "usage": """用法: agysw <命令> [參數]
+
+  login [別名] [--no-browser]  登入新帳號並儲存（別名預設為電子郵件）
+  save  [別名]                 儲存目前已登入帳號（別名預設為電子郵件）
+  use   <別名>                 切換到指定帳號
+  ls    [--json]               列出已儲存帳號（* 為目前帳號）
+  rm    <別名>                 刪除已儲存帳號
+  usage [--json]               並行查看所有帳號剩餘用量（同 all）
+  all   [--json]               並行查看所有帳號剩餘用量
+
+語言: 設定 AGYSW_LANG=en|zh-CN|zh-TW|ja|ko（預設跟隨系統 locale）""",
+        "bad_alias": "無效的別名: {name!r}",
+        "not_logged_in": "未登入，找不到 token 檔案: {path}",
+        "no_email": "無法從 token 中識別電子郵件，請手動指定別名",
+        "saved": "已儲存: {alias} ({email})",
+        "query_failed": "查詢失敗: {err}",
+        "login_failed": "登入失敗，已還原原帳號",
+        "use_usage": "用法: agysw use <別名>",
+        "rm_usage": "用法: agysw rm <別名>",
+        "not_found": "帳號不存在: {name}",
+        "switched": "已切換到: {name} ({email})",
+        "restart_hint": "提示: 已執行的 agy 工作階段需重新啟動後才會生效",
+        "empty_hint": "(尚無已儲存的帳號，請使用 agysw save 或 agysw login 新增)",
+        "removed": "已刪除: {name}（未登出，token 仍有效）",
+        "empty": "(尚無已儲存的帳號)",
+        "querying": "並行查詢 {n} 個帳號...",
+    },
+    "ja": {
+        "usage": """使い方: agysw <コマンド> [引数]
+
+  login [エイリアス] [--no-browser]  新しいアカウントにログインして保存（エイリアスの既定値はメールアドレス）
+  save  [エイリアス]                 現在ログイン中のアカウントを保存（エイリアスの既定値はメールアドレス）
+  use   <エイリアス>                 指定したアカウントに切り替え
+  ls    [--json]                     保存済みアカウントを一覧表示（* は現在のアカウント）
+  rm    <エイリアス>                 保存済みアカウントを削除
+  usage [--json]                     全アカウントの残り使用量を並行して確認（all と同じ）
+  all   [--json]                     全アカウントの残り使用量を並行して確認
+
+言語: AGYSW_LANG=en|zh-CN|zh-TW|ja|ko を設定（既定はシステムのロケール）""",
+        "bad_alias": "無効なエイリアス: {name!r}",
+        "not_logged_in": "ログインしていません。token ファイルが見つかりません: {path}",
+        "no_email": "token からメールアドレスを識別できません。エイリアスを指定してください",
+        "saved": "保存しました: {alias} ({email})",
+        "query_failed": "照会に失敗しました: {err}",
+        "login_failed": "ログインに失敗しました。元のアカウントを復元しました",
+        "use_usage": "使い方: agysw use <エイリアス>",
+        "rm_usage": "使い方: agysw rm <エイリアス>",
+        "not_found": "アカウントが存在しません: {name}",
+        "switched": "切り替えました: {name} ({email})",
+        "restart_hint": "注意: 実行中の agy セッションは再起動後に反映されます",
+        "empty_hint": "(保存済みアカウントはありません。agysw save または agysw login で追加してください)",
+        "removed": "削除しました: {name}（ログアウトはしていません。token は引き続き有効です）",
+        "empty": "(保存済みアカウントはありません)",
+        "querying": "{n} 件のアカウントを並行して照会中...",
+    },
+    "ko": {
+        "usage": """사용법: agysw <명령> [인수]
+
+  login [별칭] [--no-browser]  새 계정에 로그인하고 저장 (별칭 기본값은 이메일)
+  save  [별칭]                 현재 로그인된 계정을 저장 (별칭 기본값은 이메일)
+  use   <별칭>                 지정한 계정으로 전환
+  ls    [--json]               저장된 계정 목록 표시 (* 는 현재 계정)
+  rm    <별칭>                 저장된 계정 삭제
+  usage [--json]               모든 계정의 남은 사용량을 동시에 조회 (all과 동일)
+  all   [--json]               모든 계정의 남은 사용량을 동시에 조회
+
+언어: AGYSW_LANG=en|zh-CN|zh-TW|ja|ko 설정 (기본값은 시스템 로캘)""",
+        "bad_alias": "잘못된 별칭: {name!r}",
+        "not_logged_in": "로그인되어 있지 않습니다. token 파일을 찾을 수 없습니다: {path}",
+        "no_email": "token에서 이메일을 식별할 수 없습니다. 별칭을 직접 지정하세요",
+        "saved": "저장됨: {alias} ({email})",
+        "query_failed": "조회 실패: {err}",
+        "login_failed": "로그인에 실패하여 기존 계정을 복원했습니다",
+        "use_usage": "사용법: agysw use <별칭>",
+        "rm_usage": "사용법: agysw rm <별칭>",
+        "not_found": "계정이 존재하지 않습니다: {name}",
+        "switched": "전환됨: {name} ({email})",
+        "restart_hint": "참고: 실행 중인 agy 세션은 재시작해야 적용됩니다",
+        "empty_hint": "(저장된 계정이 없습니다. agysw save 또는 agysw login으로 추가하세요)",
+        "removed": "삭제됨: {name} (로그아웃하지 않았으며 token은 여전히 유효합니다)",
+        "empty": "(저장된 계정이 없습니다)",
+        "querying": "{n}개 계정을 동시에 조회 중...",
+    },
+}
+
+
+def detect_lang():
+    """Pick UI language from AGYSW_LANG, then LC_ALL / LC_MESSAGES / LANG; default English."""
+    for var in ("AGYSW_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
+        val = os.environ.get(var, "").lower().replace("_", "-")
+        if not val:
+            continue
+        if val.startswith("zh"):
+            return "zh-TW" if any(k in val for k in ("tw", "hk", "mo", "hant")) else "zh-CN"
+        if val.startswith("ja"):
+            return "ja"
+        if val.startswith("ko"):
+            return "ko"
+        return "en"
+    return "en"
+
+
+LANG = detect_lang()
+
+
+def t(key, **kw):
+    return MESSAGES[LANG][key].format(**kw)
 
 
 def die(msg, code=1):
@@ -33,7 +189,7 @@ def die(msg, code=1):
 
 def profile_path(name):
     if not name or "/" in name or name.startswith("."):
-        die(f"非法别名: {name!r}")
+        die(t("bad_alias", name=name))
     return os.path.join(PROFILES, name + ".json")
 
 
@@ -88,7 +244,7 @@ def find_profile_by_email(email):
 
 
 def sync_current():
-    """agy 会刷新 token 并写回文件，把最新 token 同步回对应的已保存账号。"""
+    """agy refreshes and rewrites the token; sync the latest token back to its saved profile."""
     name = find_profile_by_email(current_email())
     if name:
         sync_if_changed(TOKEN, profile_path(name))
@@ -97,36 +253,36 @@ def sync_current():
 
 def save_current(alias=None):
     if not os.path.isfile(TOKEN):
-        die(f"未登录，找不到 token 文件: {TOKEN}")
+        die(t("not_logged_in", path=TOKEN))
     email = current_email()
     alias = alias or email
     if not alias:
-        die("无法从 token 中识别邮箱，请手动指定别名")
+        die(t("no_email"))
     old = find_profile_by_email(email)
     if old and old != alias:
         os.remove(profile_path(old))
     copy_secure(TOKEN, profile_path(alias))
-    print(f"已保存: {alias} ({email})")
+    print(t("saved", alias=alias, email=email))
 
 
-# ---------- 用量 ----------
+# ---------- Usage ----------
 
 def fetch_usage(env=None):
     try:
         p = subprocess.run(["agy", "usage", "--json"], env=env,
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return None, f"查询失败: {e}"
+        return None, t("query_failed", err=e)
     try:
         groups = json.loads(p.stdout)["command"]["data"]["groups"]
         return groups, None
     except (ValueError, KeyError, TypeError):
         msg = (p.stdout + p.stderr).strip().splitlines()
-        return None, "查询失败: " + (msg[-1] if msg else f"exit {p.returncode}")
+        return None, t("query_failed", err=msg[-1] if msg else f"exit {p.returncode}")
 
 
 def fetch_profile_usage(path):
-    """在隔离的临时 HOME 中查询指定存档的用量，不改动当前登录凭证，支持并发。"""
+    """Query a profile's usage in an isolated temp HOME; leaves current credentials untouched, safe to run concurrently."""
     with tempfile.TemporaryDirectory(prefix="agysw-") as tmp:
         d = os.path.join(tmp, ".gemini", "antigravity-cli")
         os.makedirs(d, mode=0o700)
@@ -319,7 +475,7 @@ def print_usage_table(entries):
         print(line)
 
 
-# ---------- 命令 ----------
+# ---------- Commands ----------
 
 def cmd_login(args):
     no_browser = "--no-browser" in args
@@ -328,7 +484,7 @@ def cmd_login(args):
     backup = None
     if os.path.isfile(TOKEN):
         if not sync_current():
-            save_current()  # 先备份当前账号，避免丢失
+            save_current()  # back up the current account first to avoid losing it
         backup = TOKEN + ".agysw-bak"
         os.replace(TOKEN, backup)
     cmd = ["agy", "login"] + (["--no-browser"] if no_browser else [])
@@ -336,7 +492,7 @@ def cmd_login(args):
     if rc != 0 or not os.path.isfile(TOKEN):
         if backup:
             os.replace(backup, TOKEN)
-        die("登录失败，已恢复原账号")
+        die(t("login_failed"))
     if backup:
         os.remove(backup)
     save_current(alias)
@@ -344,15 +500,15 @@ def cmd_login(args):
 
 def cmd_use(args):
     if not args:
-        die("用法: agysw use <别名>")
+        die(t("use_usage"))
     src = profile_path(args[0])
     if not os.path.isfile(src):
-        die(f"账号不存在: {args[0]}")
+        die(t("not_found", name=args[0]))
     if os.path.isfile(TOKEN):
         sync_current()
     copy_secure(src, TOKEN)
-    print(f"已切换到: {args[0]} ({read_email(src)})")
-    print("提示: 已运行的 agy 会话需重启后生效")
+    print(t("switched", name=args[0], email=read_email(src)))
+    print(t("restart_hint"))
 
 
 def cmd_ls(args):
@@ -370,7 +526,7 @@ def cmd_ls(args):
         dump_compact_json(items)
         return
     if not names:
-        print("(暂无保存的账号，使用 agysw save 或 agysw login 添加)")
+        print(t("empty_hint"))
         return
     for n in names:
         email = read_email(profile_path(n))
@@ -380,12 +536,12 @@ def cmd_ls(args):
 
 def cmd_rm(args):
     if not args:
-        die("用法: agysw rm <别名>")
+        die(t("rm_usage"))
     p = profile_path(args[0])
     if not os.path.isfile(p):
-        die(f"账号不存在: {args[0]}")
+        die(t("not_found", name=args[0]))
     os.remove(p)
-    print(f"已删除: {args[0]}（未登出，token 仍有效）")
+    print(t("removed", name=args[0]))
 
 
 def cmd_all(args):
@@ -395,12 +551,12 @@ def cmd_all(args):
         if as_json:
             print("[]")
             return
-        die("(暂无保存的账号)")
+        die(t("empty"))
     sync_current()
     cur = current_email()
     tty = sys.stderr.isatty() and not as_json
     if tty:
-        print(f"\r\x1b[2K并发查询 {len(names)} 个账号...", end="", file=sys.stderr, flush=True)
+        print("\r\x1b[2K" + t("querying", n=len(names)), end="", file=sys.stderr, flush=True)
 
     def query_one(n):
         p = profile_path(n)
@@ -458,7 +614,7 @@ def main():
     argv = sys.argv[1:] or ["ls"]
     fn = COMMANDS.get(argv[0])
     if not fn:
-        die(USAGE_TEXT, 0 if argv[0] in ("-h", "--help", "help") else 1)
+        die(t("usage"), 0 if argv[0] in ("-h", "--help", "help") else 1)
     fn(argv[1:])
 
 

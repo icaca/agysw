@@ -38,6 +38,8 @@ agysw usage [--json]               모든 계정의 남은 사용량을 동시�
 agysw all   [--json]               모든 계정의 남은 사용량을 동시에 조회
 ```
 
+메시지 언어는 시스템 로캘(`LC_ALL` / `LC_MESSAGES` / `LANG`, 기본값은 영어)을 따르며, `AGYSW_LANG=en|zh-CN|zh-TW|ja|ko`로 지정할 수 있습니다.
+
 출력 예시:
 
 ```

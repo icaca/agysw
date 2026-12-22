@@ -38,6 +38,8 @@ agysw usage [--json]                Check remaining usage of all accounts concur
 agysw all   [--json]                Check remaining usage of all accounts concurrently
 ```
 
+Messages follow the system locale (`LC_ALL` / `LC_MESSAGES` / `LANG`, English by default); override with `AGYSW_LANG=en|zh-CN|zh-TW|ja|ko`.
+
 Example output:
 
 ```

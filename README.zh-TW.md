@@ -38,6 +38,8 @@ agysw usage [--json]               並行查看所有帳號剩餘用量（同 al
 agysw all   [--json]               並行查看所有帳號剩餘用量
 ```
 
+提示語言跟隨系統 locale（`LC_ALL` / `LC_MESSAGES` / `LANG`，預設英文），可用 `AGYSW_LANG=en|zh-CN|zh-TW|ja|ko` 指定。
+
 範例輸出：
 
 ```
